@@ -24,7 +24,7 @@ const PUERTO_HTTPS = Number(process.env.SEBI_HTTPS || 8443);
 // Prefijo de publicación opcional, p. ej. SEBI_BASE=/sebi  →  http://servidor/sebi/
 const BASE = ('/' + (process.env.SEBI_BASE || '')).replace(/\/+$/, '').replace(/^\/+/, '/').replace(/^\/$/, '');
 const CERT_DIR = process.env.SEBI_CERT_DIR || path.join(RAIZ, 'cert');
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 const db = store.abrir(DATA);
 
@@ -286,7 +286,7 @@ ruta('PUT', '/api/config', (ctx) => {
   const n = ctx.json || {};
   for (const k of ['institucion', 'clasificaciones', 'lotePlantilla', 'etiqueta', 'textos']) if (n[k] != null) c[k] = n[k];
   if (Array.isArray(c.clasificaciones)) {
-    c.clasificaciones = c.clasificaciones.filter(x => x && x.clave).map(x => ({ clave: String(x.clave).toUpperCase().replace(/[^A-Z0-9_]/g, '_'), nombre: x.nombre || x.clave, tipo: x.tipo || String(x.nombre || x.clave).toUpperCase(), valor: Number(x.valor || 0), patrones: Array.isArray(x.patrones) ? x.patrones : String(x.patrones || '').split('|').map(s => s.trim()).filter(Boolean) }));
+    c.clasificaciones = c.clasificaciones.filter(x => x && x.clave).map(x => ({ clave: String(x.clave).toUpperCase().replace(/[^A-Z0-9_]/g, '_'), nombre: x.nombre || x.clave, tipo: x.tipo || String(x.nombre || x.clave).toUpperCase(), valor: Number(x.valor || 0), prefijo: String(x.prefijo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6), patrones: Array.isArray(x.patrones) ? x.patrones : String(x.patrones || '').split('|').map(s => s.trim()).filter(Boolean) }));
     if (!c.clasificaciones.some(x => x.clave === 'OTRO')) c.clasificaciones.push({ clave: 'OTRO', nombre: 'Otro', tipo: 'OTRO', valor: 5, patrones: [] });
   }
   db.config.guardar();

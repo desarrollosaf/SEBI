@@ -663,16 +663,18 @@ async function vistaLote() {
   );
   const acciones = h('div', { class: 'fila' },
     h('button', { class: 'btn sec chico', onclick: () => descargar(`/api/lotes/${lote.id}/excel`) }, '⬇ Excel'),
-    h('button', { class: 'btn sec chico', onclick: () => imprimirEtiquetas(lote, items.filter(i => !i.excluido)) }, '🏷 Etiquetas'),
+    h('button', { class: 'btn sec chico', onclick: () => imprimirEtiquetas(lote) }, '🏷 Etiquetas'),
     h('button', { class: 'btn sec chico', onclick: () => imprimirConteo(lote) }, '🖨 Hoja de conteo'),
     h('button', { class: 'btn gris chico', onclick: () => accionMasiva('excluir') }, 'Excluir seleccionados'),
     h('button', { class: 'btn gris chico', onclick: () => accionMasiva('clase') }, 'Cambiar clasificación'),
-    h('button', { class: 'btn gris chico', onclick: () => imprimirEtiquetas(lote, items.filter(i => seleccion.has(i.id))) }, 'Etiquetas de seleccionados'),
+    h('button', { class: 'btn gris chico', onclick: () => { if (!seleccion.size) return toast('Selecciona bienes con las casillas de la tabla'); imprimirEtiquetas(lote, items.filter(i => seleccion.has(i.id))); } }, 'Etiquetas de seleccionados'),
   );
   cont.appendChild(h('div', { class: 'tarjeta' }, h('h2', null, `Bienes de ${lote.nombre}`, h('button', { class: 'btn chico', onclick: () => irA('#/captura') }, '📷 Capturar')), resumen, h('div', { class: 'mt' }, filtros), h('div', { class: 'mt' }, acciones)));
   cont.appendChild(h('div', { class: 'tarjeta' }, tabla));
-  const columnas = [['', ''], ['num', '#'], ['tipoItem', 'Tipo'], ['inv', 'Inventario / BNI'], ['nombre', 'Bien'], ['marca', 'Marca'], ['modelo', 'Modelo'], ['serie', 'Serie'], ['clas', 'Clasificación'], ['estado', 'Estado'], ['registro', 'Registro'], ['alertas', 'Alertas'], ['fotos', '📷'], ['verificado', '✓'], ['ubicacion', 'Ubicación'], ['capturadoPor', 'Capturó'], ['fechaCaptura', 'Fecha'], ['', '']];
+  const columnas = [['', ''], ['num', '#'], ['tipoItem', 'Tipo'], ['etq', 'Etiqueta'], ['inv', 'Inventario / BNI'], ['nombre', 'Bien'], ['marca', 'Marca'], ['modelo', 'Modelo'], ['serie', 'Serie'], ['clas', 'Clasificación'], ['estado', 'Estado'], ['registro', 'Registro'], ['alertas', 'Alertas'], ['fotos', '📷'], ['verificado', '✓'], ['ubicacion', 'Ubicación'], ['capturadoPor', 'Capturó'], ['fechaCaptura', 'Fecha'], ['', '']];
   function filtrar() {
+    const numeros = asignarEtiquetas(items).porId;
+    items.forEach(i => { const e = numeros.get(i.id); i.etq = e ? e.codigo : ''; });
     return items.filter(i => {
       if (!filtro.excluidos && i.excluido) return false;
       if (filtro.tipo && i.tipoItem !== filtro.tipo) return false;
@@ -702,6 +704,7 @@ async function vistaLote() {
         h('td', null, h('input', { type: 'checkbox', checked: seleccion.has(i.id), onchange: e => e.target.checked ? seleccion.add(i.id) : seleccion.delete(i.id) })),
         h('td', { class: 'num' }, idx + 1),
         h('td', null, h('span', { class: 'chip ' + (i.tipoItem === 'INV' ? 'azul' : i.tipoItem === 'BNI' ? 'amarillo' : 'gris') }, i.tipoItem === 'NR' ? `NR ×${i.cantidad}` : i.tipoItem)),
+        h('td', { class: 'mono' }, i.etq ? h('b', null, i.etq) : ''),
         h('td', { class: 'mono' }, i.inv || i.bni || '—'),
         h('td', null, i.nombre), h('td', null, i.marca), h('td', null, i.modelo), h('td', { class: 'mono' }, i.serie),
         h('td', null, nombreClase(i.clas)), h('td', null, i.estado), h('td', null, i.registro || ''),
@@ -813,7 +816,7 @@ async function vistaDocumentos() {
       h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`/api/lotes/${lote.id}/documento/acta`); } }, '📄 Acta administrativa (Word)'),
       h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`/api/lotes/${lote.id}/documento/avaluo`); } }, '📄 Avalúo (Word)'),
       h('button', { class: 'btn sec', onclick: () => descargar(`/api/lotes/${lote.id}/excel`) }, '📊 Relación (Excel)'),
-      h('button', { class: 'btn sec', onclick: async () => { const r = await api('GET', `/api/lotes/${lote.id}`); imprimirEtiquetas(lote, r.items.filter(i => !i.excluido)); } }, '🏷 Etiquetas Avery 5163'),
+      h('button', { class: 'btn sec', onclick: () => imprimirEtiquetas(lote) }, '🏷 Etiquetas Avery 5163'),
       h('button', { class: 'btn sec', onclick: () => imprimirConteo(lote) }, '🖨 Hoja de conteo'),
     ));
   cont.appendChild(docs);
@@ -853,57 +856,113 @@ async function vistaDocumentos() {
 function qrSvg(texto, tam) {
   try { const q = qrcode(0, 'M'); q.addData(texto); q.make(); return q.createSvgTag({ cellSize: 2, margin: 0, scalable: true }).replace('<svg', `<svg width="${tam}" height="${tam}"`); } catch (e) { return ''; }
 }
-function imprimirEtiquetas(lote, items) {
-  if (!items.length) return toast('No hay bienes para etiquetar');
+/** Prefijo de etiqueta de una clasificación (configurable; por omisión las 3 primeras letras de la clave). */
+function prefijoClase(clave) {
+  const c = clases().find(x => x.clave === clave);
+  return ((c && c.prefijo) || String(clave || 'OTRO').replace(/[^A-Z0-9]/gi, '').slice(0, 3)).toUpperCase();
+}
+/** Numeración de etiquetas por clasificación. Mismo criterio que el servidor (lib/docx.js asignarEtiquetas):
+ *  dentro de cada clasificación, inventariables y BNI por fecha de captura; luego los no registrados agrupados por nombre. */
+function asignarEtiquetas(itemsLote) {
+  const orden = new Map(clases().map((c, i) => [c.clave, i]));
+  const activos = itemsLote.filter(i => !i.excluido);
+  const porClase = new Map();
+  const grupo = k => { if (!porClase.has(k)) porClase.set(k, { unidades: [], nr: new Map() }); return porClase.get(k); };
+  for (const it of activos) {
+    const g = grupo(it.clas || 'OTRO');
+    if (it.tipoItem === 'NR') {
+      const k = String(it.nombre || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim();
+      const e = g.nr.get(k) || { tipoItem: 'NR', nombre: String(it.nombre || '').toUpperCase().trim(), clas: it.clas || 'OTRO', cantidad: 0, ids: [], estado: it.estado };
+      e.cantidad += Number(it.cantidad || 1); e.ids.push(it.id); g.nr.set(k, e);
+    } else g.unidades.push(it);
+  }
+  const unidades = [], porId = new Map();
+  const claves = [...porClase.keys()].sort((a, b) => (orden.get(a) ?? 999) - (orden.get(b) ?? 999));
+  for (const clas of claves) {
+    const g = porClase.get(clas);
+    const lista = g.unidades.sort((a, b) => String(a.fechaCaptura || '').localeCompare(String(b.fechaCaptura || '')) || String(a.id).localeCompare(String(b.id)))
+      .concat([...g.nr.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)));
+    lista.forEach((u, i) => {
+      const etq = { clas, n: i + 1, codigo: `${prefijoClase(clas)}-${String(i + 1).padStart(3, '0')}`, total: lista.length };
+      unidades.push({ ...u, etq });
+      if (u.ids) u.ids.forEach(id => porId.set(id, etq)); else porId.set(u.id, etq);
+    });
+  }
+  return { unidades, porId };
+}
+async function imprimirEtiquetas(lote, seleccion) {
+  const r = await api('GET', `/api/lotes/${lote.id}`);
+  const { unidades } = asignarEtiquetas(r.items);
+  const idsSel = seleccion ? new Set(seleccion.map(i => i.id)) : null;
+  const base = idsSel ? unidades.filter(u => u.ids ? u.ids.some(id => idsSel.has(id)) : idsSel.has(u.id)) : unidades;
+  if (!base.length) return toast('No hay bienes para etiquetar');
   const cfg = (estado.config && estado.config.etiqueta) || {};
-  const opciones = { omitir: 0, tipos: { INV: true, BNI: true, NR: true }, orden: 'clas' };
+  const conteo = new Map();
+  for (const u of base) conteo.set(u.etq.clas, (conteo.get(u.etq.clas) || 0) + 1);
+  const opciones = { omitir: 0, hojaPorClase: true, tipos: { INV: true, BNI: true, NR: true }, clases: new Set(conteo.keys()), desde: '', hasta: '' };
+  const listaClases = h('div', { class: 'col', style: { maxHeight: '260px', overflowY: 'auto', border: '1px solid #eee', borderRadius: '8px', padding: '.5rem' } },
+    [...conteo.entries()].map(([k, n]) => h('label', { class: 'peq inline' }, h('input', { type: 'checkbox', checked: true, 'data-clase': k, onchange: e => e.target.checked ? opciones.clases.add(k) : opciones.clases.delete(k) }), h('b', { class: 'mono' }, prefijoClase(k)), ` ${nombreClase(k)} — ${n} etiqueta${n === 1 ? '' : 's'}`)));
+  const marcar = v => { $$('input[data-clase]', listaClases).forEach(c => { c.checked = v; v ? opciones.clases.add(c.dataset.clase) : opciones.clases.delete(c.dataset.clase); }); };
   const form = h('div', { class: 'col' },
-    h('p', { class: 'peq suave' }, `Hoja carta, Avery 5163 (10 etiquetas de 2" × 4" por hoja). ${items.length} bienes en el lote.`),
-    h('div', { class: 'grid2' },
-      h('label', { class: 'campo' }, h('span', null, 'Saltar etiquetas ya usadas en la primera hoja'), h('input', { type: 'number', min: 0, max: 9, value: 0, oninput: e => opciones.omitir = Number(e.target.value) || 0 })),
-      h('label', { class: 'campo' }, h('span', null, 'Orden'), h('select', { onchange: e => opciones.orden = e.target.value }, h('option', { value: 'clas' }, 'Por clasificación (como en el documento)'), h('option', { value: 'captura' }, 'Por orden de captura')))),
-    h('div', { class: 'fila' }, ['INV', 'BNI', 'NR'].map(k => h('label', { class: 'peq fila' }, h('input', { type: 'checkbox', checked: true, onchange: e => opciones.tipos[k] = e.target.checked }), { INV: 'Inventariables', BNI: 'BNI', NR: 'No registrados (una por grupo)' }[k]))),
+    h('p', { class: 'peq suave' }, `Hoja carta, Avery 5163 (10 etiquetas de 2" × 4" por hoja). Cada clasificación tiene su propio numeral (por ejemplo MON-001, MON-002…), en orden de captura; lo que se capture después recibe el siguiente número, así que las etiquetas ya impresas no cambian.${idsSel ? ` Solo los ${base.length} seleccionados.` : ''}`),
+    h('div', { class: 'fila entre' }, h('b', { class: 'peq' }, 'Clasificaciones a imprimir'), h('div', { class: 'fila' }, h('button', { class: 'btn gris chico', onclick: () => marcar(true) }, 'Todas'), h('button', { class: 'btn gris chico', onclick: () => marcar(false) }, 'Ninguna'))),
+    listaClases,
+    h('div', { class: 'grid3' },
+      h('label', { class: 'campo' }, h('span', null, 'Desde el número'), h('input', { type: 'number', min: 1, placeholder: '1', oninput: e => opciones.desde = e.target.value })),
+      h('label', { class: 'campo' }, h('span', null, 'Hasta el número'), h('input', { type: 'number', min: 1, placeholder: 'último', oninput: e => opciones.hasta = e.target.value })),
+      h('label', { class: 'campo' }, h('span', null, 'Saltar etiquetas usadas (1ª hoja)'), h('input', { type: 'number', min: 0, max: 9, value: 0, oninput: e => opciones.omitir = Number(e.target.value) || 0 }))),
+    h('label', { class: 'peq inline' }, h('input', { type: 'checkbox', checked: true, onchange: e => opciones.hojaPorClase = e.target.checked }), 'Empezar cada clasificación en hoja nueva'),
+    h('div', { class: 'fila' }, ['INV', 'BNI', 'NR'].map(k => h('label', { class: 'peq inline' }, h('input', { type: 'checkbox', checked: true, onchange: e => opciones.tipos[k] = e.target.checked }), { INV: 'Inventariables', BNI: 'BNI', NR: 'Sin inventario (una por grupo)' }[k]))),
     h('div', { class: 'acciones' }, h('button', { class: 'btn gris', onclick: () => m.cerrar() }, 'Cancelar'), h('button', { class: 'btn', onclick: () => { m.cerrar(); generar(); } }, '🖨 Generar e imprimir')));
-  const m = modal(form, { titulo: 'Etiquetas Avery 5163' });
+  const m = modal(form, { titulo: 'Etiquetas Avery 5163 por clasificación' });
+  function etiquetaHTML(u) {
+    const codigo = u.inv || u.bni || 'SIN INVENTARIO';
+    const qr = qrSvg(JSON.stringify({ l: lote.nombre, e: u.etq.codigo, i: u.inv || u.bni || null, t: u.nombre }), 110);
+    return `<div class="etq"><div class="txt"><div class="tit">${esc(cfg.titulo || 'ENAJENACIÓN DE BIENES INFORMÁTICOS')}</div>
+      <div class="clase"><span class="num">${esc(u.etq.codigo)}</span><span class="cn">${esc(nombreClase(u.etq.clas))}</span></div>
+      <div class="inv">${esc(codigo)}</div><div class="tipo">${esc(u.nombre || '')}${u.tipoItem === 'NR' ? ` × ${u.cantidad}` : ''}</div>
+      <div class="det">${esc([u.marca, u.modelo].filter(Boolean).join(' '))}</div><div class="det">Serie: ${esc(u.serie || (u.tipoItem === 'NR' ? '—' : 'SIN NÚMERO'))}</div>
+      <div class="pie">${esc(lote.nombre)} · ${esc(cfg.subtitulo || 'Dirección de Informática')}</div></div><div class="qr">${qr}</div></div>`;
+  }
   function generar() {
-    const orden = new Map(clases().map((c, i) => [c.clave, i]));
-    let lista = items.filter(i => opciones.tipos[i.tipoItem]);
-    if (opciones.orden === 'clas') lista = [...lista].sort((a, b) => (orden.get(a.clas) ?? 999) - (orden.get(b.clas) ?? 999) || String(a.fechaCaptura).localeCompare(String(b.fechaCaptura)));
-    // Numeración consecutiva de inventariables (misma que en documentos: por clasificación)
-    const invOrdenados = items.filter(i => i.tipoItem === 'INV').sort((a, b) => (orden.get(a.clas) ?? 999) - (orden.get(b.clas) ?? 999) || String(a.fechaCaptura).localeCompare(String(b.fechaCaptura)));
-    const numInv = new Map(invOrdenados.map((it, i) => [it.id, i + 1]));
-    const etiquetas = [];
-    for (let i = 0; i < opciones.omitir; i++) etiquetas.push(null);
-    for (const it of lista) {
-      const num = it.tipoItem === 'INV' ? numInv.get(it.id) : null;
-      const codigo = it.inv || it.bni || `NR-${(it.nombre || '').toUpperCase()}`;
-      const qr = qrSvg(JSON.stringify({ l: lote.nombre, n: num, i: it.inv || it.bni || null, t: it.nombre }), 110);
-      etiquetas.push(`<div class="etq"><div class="txt"><div class="tit">${esc(cfg.titulo || 'ENAJENACIÓN DE BIENES INFORMÁTICOS')}</div><div class="lote">${esc(lote.nombre)}${num ? ` · Núm. <b>${num}</b>` : ''}</div>
-        <div class="inv">${esc(codigo)}</div><div class="tipo">${esc(it.nombre || '')}${it.tipoItem === 'NR' ? ` × ${it.cantidad}` : ''}</div>
-        <div class="det">${esc([it.marca, it.modelo].filter(Boolean).join(' '))}</div><div class="det">Serie: ${esc(it.serie || (it.tipoItem === 'NR' ? '—' : 'SIN NÚMERO'))}</div>
-        <div class="pie">${esc(cfg.subtitulo || 'Dirección de Informática')} · ${esc(it.estado || 'Desuso')}</div></div><div class="qr">${qr}</div></div>`);
-    }
+    const d = Number(opciones.desde) || 1, hs = Number(opciones.hasta) || Infinity;
+    const lista = base.filter(u => opciones.clases.has(u.etq.clas) && opciones.tipos[u.tipoItem] && u.etq.n >= d && u.etq.n <= hs);
+    if (!lista.length) return toast('Ninguna etiqueta cumple con lo seleccionado', 'error');
+    // Hojas: cada clasificación en hoja nueva (opcional)
+    const bloques = [];
+    if (opciones.hojaPorClase) { const m2 = new Map(); for (const u of lista) { if (!m2.has(u.etq.clas)) m2.set(u.etq.clas, []); m2.get(u.etq.clas).push(u); } bloques.push(...m2.values()); }
+    else bloques.push(lista);
     const hojas = [];
-    for (let i = 0; i < etiquetas.length; i += 10) {
-      const grupo = etiquetas.slice(i, i + 10);
-      hojas.push(`<div class="hoja">${grupo.map((e, j) => `<div class="pos" style="left:${(0.15625 + (j % 2) * 4.1875).toFixed(4)}in;top:${(0.5 + Math.floor(j / 2) * 2)}in">${e || ''}</div>`).join('')}</div>`);
+    let primera = true;
+    for (const bloque of bloques) {
+      const celdas = [];
+      if (primera) for (let i = 0; i < opciones.omitir; i++) celdas.push(null);
+      primera = false;
+      bloque.forEach(u => celdas.push(etiquetaHTML(u)));
+      for (let i = 0; i < celdas.length; i += 10) {
+        const g = celdas.slice(i, i + 10);
+        hojas.push(`<div class="hoja">${g.map((e, j) => `<div class="pos" style="left:${(0.15625 + (j % 2) * 4.1875).toFixed(4)}in;top:${(0.5 + Math.floor(j / 2) * 2)}in">${e || ''}</div>`).join('')}</div>`);
+      }
     }
+    const resumen = bloques.map(b => `${prefijoClase(b[0].etq.clas)}: ${b.length}`).join(' · ');
     const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Etiquetas ${esc(lote.nombre)}</title><style>
       @page { size: letter; margin: 0; } html, body { margin: 0; padding: 0; background: #fff; font-family: Arial, Helvetica, sans-serif; color: #000; }
       .hoja { width: 8.5in; height: 11in; position: relative; page-break-after: always; overflow: hidden; }
       .pos { position: absolute; width: 4in; height: 2in; }
-      .etq { width: 4in; height: 2in; box-sizing: border-box; padding: .13in .16in .1in .18in; display: flex; gap: .1in; overflow: hidden; }
+      .etq { width: 4in; height: 2in; box-sizing: border-box; padding: .12in .16in .1in .18in; display: flex; gap: .1in; overflow: hidden; }
       .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-      .tit { font-size: 7.5pt; font-weight: 700; letter-spacing: .3px; color: #8c1d40; }
-      .lote { font-size: 8pt; margin-top: 1px; }
-      .inv { font-size: 22pt; font-weight: 800; font-family: Arial, sans-serif; letter-spacing: 1px; margin: 3px 0 1px; line-height: 1; white-space: nowrap; overflow: hidden; }
-      .tipo { font-size: 10pt; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .det { font-size: 8.5pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .pie { font-size: 6.5pt; color: #555; margin-top: auto; }
+      .tit { font-size: 7pt; font-weight: 700; letter-spacing: .3px; color: #8c1d40; }
+      .clase { display: flex; align-items: center; gap: 5px; margin-top: 2px; white-space: nowrap; overflow: hidden; }
+      .clase .num { background: #000; color: #fff; font-weight: 800; font-size: 12pt; padding: 1px 6px; border-radius: 3px; letter-spacing: .5px; }
+      .clase .cn { font-size: 8.5pt; font-weight: 700; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; }
+      .inv { font-size: 20pt; font-weight: 800; letter-spacing: 1px; margin: 3px 0 1px; line-height: 1; white-space: nowrap; overflow: hidden; }
+      .tipo { font-size: 9.5pt; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .det { font-size: 8pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pie { font-size: 6.5pt; color: #555; margin-top: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .qr { width: 1.2in; display: flex; align-items: center; justify-content: center; } .qr svg { width: 1.15in; height: 1.15in; }
-      .aviso { position: fixed; top: 0; left: 0; right: 0; background: #ffe; border-bottom: 1px solid #cc9; padding: 6px 12px; font-size: 13px; } @media print { .aviso { display: none; } }
-      @media screen { body { background: #888; } .hoja { margin: 20px auto; background: #fff; box-shadow: 0 0 10px rgba(0,0,0,.4); } .etq { outline: 1px dashed #bbb; } }
-    </style></head><body><div class="aviso">Imprime a tamaño real (escala 100 %, sin "ajustar a la página"), hoja carta, con la hoja de etiquetas Avery 5163. ${etiquetas.length - opciones.omitir} etiquetas en ${hojas.length} hoja(s). <button onclick="window.print()">Imprimir</button></div>${hojas.join('')}</body></html>`;
+      .aviso { position: fixed; top: 0; left: 0; right: 0; background: #ffe; border-bottom: 1px solid #cc9; padding: 6px 12px; font-size: 13px; z-index: 5; } @media print { .aviso { display: none; } }
+      @media screen { body { background: #888; padding-top: 30px; } .hoja { margin: 20px auto; background: #fff; box-shadow: 0 0 10px rgba(0,0,0,.4); } .etq { outline: 1px dashed #bbb; } }
+    </style></head><body><div class="aviso">Imprime a tamaño real (escala 100 %, sin "ajustar a la página"), hoja carta Avery 5163. ${lista.length} etiquetas en ${hojas.length} hoja(s) — ${esc(resumen)}. <button onclick="window.print()">Imprimir</button></div>${hojas.join('')}</body></html>`;
     const w = window.open('', '_blank');
     if (!w) return toast('El navegador bloqueó la ventana emergente; permite ventanas emergentes para este sitio', 'error');
     w.document.open(); w.document.write(html); w.document.close();
@@ -925,11 +984,11 @@ async function imprimirConteo(lote) {
     <p>Poder Legislativo del Estado de México · Dirección de Informática · Generado ${new Date().toLocaleString('es-MX')}</p>
     <p>Inventariables: <b>${r.totales.inv}</b> · BNI: <b>${r.totales.bni}</b> · No registrados: <b>${r.totales.nr}</b> · Total: <b>${r.totales.total}</b></p>
     <h2>Bienes informáticos inventariables</h2>
-    <table><thead><tr><th>Núm.</th><th>Inventario</th><th>Tipo</th><th>Marca / modelo</th><th>Serie</th><th>Clasificación</th><th>✓</th><th style="width:1.6in">Observaciones</th></tr></thead><tbody>
-    ${r.inv.map(i => fila(i.num, i.inv, i.nombre, [i.marca, i.modelo].filter(Boolean).join(' '), i.serie, nombreClase(i.clas))).join('')}</tbody></table>
+    <table><thead><tr><th>Etiqueta</th><th>Inventario</th><th>Tipo</th><th>Marca / modelo</th><th>Serie</th><th>Clasificación</th><th>✓</th><th style="width:1.6in">Observaciones</th></tr></thead><tbody>
+    ${r.inv.map(i => fila(i.etq || i.num, i.inv, i.nombre, [i.marca, i.modelo].filter(Boolean).join(' '), i.serie, nombreClase(i.clas))).join('')}</tbody></table>
     <h2>Bienes con etiqueta BNI</h2>
-    <table><thead><tr><th>Núm.</th><th>BNI</th><th>Nombre</th><th>Descripción</th><th>Serie</th><th>Clasificación</th><th>✓</th><th style="width:1.6in">Observaciones</th></tr></thead><tbody>
-    ${r.bni.map(i => fila(i.num, i.bni, i.nombre, i.descripcion || '', i.serie || '', nombreClase(i.clas))).join('') || '<tr><td colspan="8">Ninguno</td></tr>'}</tbody></table>
+    <table><thead><tr><th>Etiqueta</th><th>BNI</th><th>Nombre</th><th>Descripción</th><th>Serie</th><th>Clasificación</th><th>✓</th><th style="width:1.6in">Observaciones</th></tr></thead><tbody>
+    ${r.bni.map(i => fila(i.etq || i.num, i.bni, i.nombre, i.descripcion || '', i.serie || '', nombreClase(i.clas))).join('') || '<tr><td colspan="8">Ninguno</td></tr>'}</tbody></table>
     <h2>Bienes no registrados</h2>
     <table><thead><tr><th>Núm.</th><th>Cantidad</th><th>Nombre</th><th>Clasificación</th><th>Contados</th><th>✓</th><th style="width:1.6in">Observaciones</th></tr></thead><tbody>
     ${r.nr.map(e => `<tr><td>${e.num}</td><td>${e.cantidad}</td><td>${esc(e.nombre)}</td><td>${esc(nombreClase(e.clas))}</td><td></td><td class="ck">☐</td><td></td></tr>`).join('') || '<tr><td colspan="7">Ninguno</td></tr>'}</tbody></table>
@@ -1092,10 +1151,11 @@ async function vistaConfig() {
   const tablaClas = h('div', { class: 'tabla-wrap' });
   const pintarClas = () => {
     tablaClas.innerHTML = '';
-    tablaClas.appendChild(h('table', { class: 'tabla' }, h('thead', null, h('tr', null, ['Orden', 'Clave', 'Nombre (Clasificación general)', 'Tipo de bien (avalúo)', 'Valor unitario', 'Patrones de nombre (separados por |)', ''].map(t => h('th', null, t)))),
+    tablaClas.appendChild(h('table', { class: 'tabla' }, h('thead', null, h('tr', null, ['Orden', 'Clave', 'Prefijo etiqueta', 'Nombre (Clasificación general)', 'Tipo de bien (avalúo)', 'Valor unitario', 'Patrones de nombre (separados por |)', ''].map(t => h('th', null, t)))),
       h('tbody', null, cfg.clasificaciones.map((c, i) => h('tr', null,
         h('td', null, h('button', { class: 'btn-icono', onclick: () => { if (i > 0) { [cfg.clasificaciones[i - 1], cfg.clasificaciones[i]] = [cfg.clasificaciones[i], cfg.clasificaciones[i - 1]]; pintarClas(); } } }, '▲'), h('button', { class: 'btn-icono', onclick: () => { if (i < cfg.clasificaciones.length - 1) { [cfg.clasificaciones[i + 1], cfg.clasificaciones[i]] = [cfg.clasificaciones[i], cfg.clasificaciones[i + 1]]; pintarClas(); } } }, '▼')),
         h('td', null, h('input', { type: 'text', value: c.clave, style: { width: '110px' }, oninput: e => c.clave = e.target.value.toUpperCase() })),
+        h('td', null, h('input', { type: 'text', value: c.prefijo || '', placeholder: String(c.clave || '').replace(/[^A-Z0-9]/gi, '').slice(0, 3), maxlength: 6, style: { width: '70px' }, oninput: e => c.prefijo = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })),
         h('td', null, h('input', { type: 'text', value: c.nombre, oninput: e => c.nombre = e.target.value })),
         h('td', null, h('input', { type: 'text', value: c.tipo || '', oninput: e => c.tipo = e.target.value })),
         h('td', null, h('input', { type: 'number', step: '0.01', value: c.valor, style: { width: '90px' }, oninput: e => c.valor = Number(e.target.value) })),
