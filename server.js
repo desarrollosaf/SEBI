@@ -24,7 +24,7 @@ const PUERTO_HTTPS = Number(process.env.SEBI_HTTPS || 8443);
 // Prefijo de publicación opcional, p. ej. SEBI_BASE=/sebi  →  http://servidor/sebi/
 const BASE = ('/' + (process.env.SEBI_BASE || '')).replace(/\/+$/, '').replace(/^\/+/, '/').replace(/^\/$/, '');
 const CERT_DIR = process.env.SEBI_CERT_DIR || path.join(RAIZ, 'cert');
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 const db = store.abrir(DATA);
 
@@ -284,7 +284,7 @@ ruta('GET', '/api/config', () => config());
 ruta('PUT', '/api/config', (ctx) => {
   const c = config();
   const n = ctx.json || {};
-  for (const k of ['institucion', 'clasificaciones', 'lotePlantilla', 'etiqueta', 'textos']) if (n[k] != null) c[k] = n[k];
+  for (const k of ['institucion', 'clasificaciones', 'lotePlantilla', 'etiqueta', 'textos', 'fichaPublica']) if (n[k] != null) c[k] = n[k];
   if (Array.isArray(c.clasificaciones)) {
     c.clasificaciones = c.clasificaciones.filter(x => x && x.clave).map(x => ({ clave: String(x.clave).toUpperCase().replace(/[^A-Z0-9_]/g, '_'), nombre: x.nombre || x.clave, tipo: x.tipo || String(x.nombre || x.clave).toUpperCase(), valor: Number(x.valor || 0), prefijo: String(x.prefijo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6), patrones: Array.isArray(x.patrones) ? x.patrones : String(x.patrones || '').split('|').map(s => s.trim()).filter(Boolean) }));
     if (!c.clasificaciones.some(x => x.clave === 'OTRO')) c.clasificaciones.push({ clave: 'OTRO', nombre: 'Otro', tipo: 'OTRO', valor: 5, patrones: [] });
@@ -486,6 +486,22 @@ ruta('DELETE', '/api/items/:id/fotos/:nombre', (ctx) => {
   db.items.guardar();
   return { ok: true, fotos: it.fotos };
 });
+
+// --- Ficha técnica de un bien (destino del QR de la etiqueta)
+ruta('GET', '/api/ficha/:id', (ctx) => {
+  const it = db.items.datos.find(x => x.id === ctx.params.id);
+  if (!it) throw new HttpError(404, 'Este bien ya no está registrado en SEBI (pudo haberse eliminado del lote).');
+  if (!ctx.sesion && !config().fichaPublica) throw new HttpError(401, 'Sesión requerida');
+  const lote = db.lotes.datos.find(l => l.id === it.loteId);
+  const activos = db.items.datos.filter(i => i.loteId === it.loteId && !i.excluido);
+  const etq = docx.asignarEtiquetas(activos, config().clasificaciones).porId.get(it.id) || null;
+  const c = (config().clasificaciones || []).find(x => x.clave === it.clas);
+  const cantidadGrupo = it.tipoItem === 'NR' ? activos.filter(i => i.tipoItem === 'NR' && normalizar(i.nombre) === normalizar(it.nombre)).reduce((s, i) => s + Number(i.cantidad || 0), 0) : null;
+  const base = { id: it.id, loteId: it.loteId, tipoItem: it.tipoItem, inv: it.inv, bni: it.bni, nombre: it.nombre, descripcion: it.descripcion, marca: it.marca, modelo: it.modelo, serie: it.serie, estado: it.estado, registro: it.registro, clas: it.clas, clasNombre: c ? c.nombre : it.clas, etq, excluido: !!it.excluido, verificado: !!it.verificado, cantidad: it.cantidad, cantidadGrupo, lote: lote ? { id: lote.id, nombre: lote.nombre, estado: lote.estado } : null };
+  if (!ctx.sesion) return { publica: true, item: base };
+  const b = idx.porInv.get(normInv(it.inv || it.bni));
+  return { publica: false, item: { ...it, ...base, alertas: alertasItem(it) }, catalogo: snapshotCatalogo(b) || it.catalogo || null };
+}, { publica: true });
 
 // --- Lista de bloqueo: números de inventario/BNI que no se pueden registrar
 function bloqueoPublico(b) {

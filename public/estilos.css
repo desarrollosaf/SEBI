@@ -206,3 +206,16 @@ table.tabla tr.resguardo td { background: #fff1e0; } table.tabla tr.resguardo td
 .pestanas { flex-wrap: wrap; overflow: visible; }
 @media (max-width: 600px) { .pestanas button { padding: .55rem .6rem; font-size: .9rem; flex: 1 1 45%; border: 1px solid #e6e2dc; border-radius: 8px; margin: 0 0 .3rem; } .pestanas button.activa { background: var(--primario); color: #fff; border-color: var(--primario); } .pestanas { border-bottom: none; gap: .3rem; } }
 .version { font-size: .75rem; color: var(--texto-suave); text-align: center; margin-top: 1rem; }
+
+/* Ficha técnica */
+.ficha { max-width: 760px; margin: 0 auto; }
+.ficha-enc { text-align: center; }
+.ficha-etq { display: inline-block; background: #000; color: #fff; font-weight: 800; font-size: 1.6rem; padding: .1rem .8rem; border-radius: 6px; margin: .5rem 0 .2rem; letter-spacing: 1px; }
+.ficha-inv { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 2.1rem; font-weight: 800; color: var(--primario); }
+.ficha-nombre { font-size: 1.15rem; font-weight: 600; margin-bottom: .6rem; }
+.ficha-dl { margin: 0; }
+.ficha-fila { display: grid; grid-template-columns: 170px 1fr; gap: .6rem; padding: .4rem 0; border-bottom: 1px solid #f0ece6; font-size: .95rem; }
+.ficha-fila dt { color: var(--texto-suave); } .ficha-fila dd { margin: 0; font-weight: 500; word-break: break-word; }
+@media (max-width: 480px) { .ficha-fila { grid-template-columns: 1fr; gap: 0; } }
+.ficha-fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .5rem; }
+.ficha-fotos img { width: 100%; height: 140px; object-fit: cover; border-radius: 8px; border: 1px solid #ddd; }

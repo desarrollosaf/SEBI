@@ -37,7 +37,7 @@ Para usar tu propio certificado (por ejemplo de la CA interna), reemplaza `cert/
 
 ### Cambiar puertos o carpeta de datos
 
-Variables de entorno opcionales: `SEBI_HTTP=8080`, `SEBI_HTTPS=8443`, `SEBI_DATA=C:\SEBI\data`.
+Variables de entorno opcionales: `SEBI_HTTP=8080`, `SEBI_HTTPS=8443`, `SEBI_DATA=C:\SEBI\data`, `SEBI_BASE=/sebi` (publica SEBI bajo esa subruta: `http://servidor/sebi/`), `SEBI_CERT_DIR` (carpeta de los certificados).
 
 ---
 
@@ -61,7 +61,7 @@ Variables de entorno opcionales: `SEBI_HTTP=8080`, `SEBI_HTTPS=8443`, `SEBI_DATA
 7. **Documentos**: datos del lote (oficio, acta, perito, asistentes, auditores, fojas…) y generación de:
    - **Oficio**, **Acta administrativa** y **Avalúo** en Word con el membrete institucional (se usan tus archivos como base).
    - **Relación en Excel** (inventariables, BNI, no registrados, avalúo, resumen).
-   - **Etiquetas Avery 5163** (2" × 4", 10 por hoja carta) con QR, **por clasificación**: cada clasificación tiene su propio numeral (MON-001, LAP-001…) en orden de captura, empieza en hoja nueva y se puede imprimir por rango (desde/hasta). El prefijo se cambia en Configuración → Clasificaciones.
+   - **Etiquetas Avery 5163** (2" × 4", 10 por hoja carta) con QR, **por clasificación**: cada clasificación tiene su propio numeral (MON-001, LAP-001…) en orden de captura, empieza en hoja nueva y se puede imprimir por rango (desde/hasta). El prefijo se cambia en Configuración → Clasificaciones. El **QR** de cada etiqueta abre la **ficha técnica** del bien (`…/sebi/#/ficha/<id>`): datos, clasificación, datos del sistema, fotos, quién capturó y verificó, con botón para marcarlo como verificado. Por omisión pide iniciar sesión; en Configuración se puede permitir una vista pública reducida y fijar la dirección pública para el QR.
    - **Hoja de conteo** para la inspección física.
    Los números en letra ("doscientos cincuenta y tres", "cinco mil quinientos setenta pesos 00/100 M.N."), fechas y horas en letra se calculan solos.
 8. **Lista de bloqueo** (administrador): pega varios números de inventario o BNI (uno por línea, separados por coma o una columna copiada de Excel) con un motivo. Al escanearlos aparece la pantalla roja y no se pueden registrar en ningún lote. Si alguno ya estaba capturado, se marca en rojo en Bienes del lote y en Análisis.

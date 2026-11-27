@@ -29,7 +29,7 @@ async function api(metodo, ruta, cuerpo, opciones = {}) {
   if (cuerpo instanceof Blob) { init.body = cuerpo; init.headers['Content-Type'] = cuerpo.type || 'application/octet-stream'; if (opciones.nombre) init.headers['X-Filename'] = encodeURIComponent(opciones.nombre); }
   else if (cuerpo != null) { init.body = JSON.stringify(cuerpo); init.headers['Content-Type'] = 'application/json'; }
   const r = await fetch(ruta.replace(/^\//, ''), init); // relativa: funciona también bajo un prefijo (/sebi/)
-  if (r.status === 401 && !ruta.endsWith('/login')) { estado.usuario = null; irA('#/login'); throw new Error('Sesión expirada'); }
+  if (r.status === 401 && !ruta.endsWith('/login')) { estado.usuario = null; if (!/^#\/login/.test(location.hash)) estado.volverA = location.hash; irA('#/login'); throw new Error('Sesión expirada'); }
   const ct = r.headers.get('content-type') || '';
   const datos = ct.includes('json') ? await r.json() : await r.text();
   if (!r.ok) throw new Error(datos && datos.error ? datos.error : `Error ${r.status}`);
@@ -92,16 +92,16 @@ function pintarBarra() {
     sb.appendChild(h('div', { class: 'contenido' }, h('span', { class: 'peq suave' }, 'Lote:'), sel));
   } else sb.classList.add('oculto');
 }
-async function salir() { try { await api('POST', '/api/logout'); } catch (e) { /* ignorar */ } estado.usuario = null; irA('#/login'); }
+async function salir() { try { await api('POST', 'api/logout'); } catch (e) { /* ignorar */ } estado.usuario = null; irA('#/login'); }
 
 async function cargarBase() {
-  const yo = await api('GET', '/api/yo');
+  const yo = await api('GET', 'api/yo');
   estado.usuario = yo.usuario; estado.catalogo = yo.catalogo; estado.version = yo.version;
-  estado.config = await api('GET', '/api/config');
+  estado.config = await api('GET', 'api/config');
   await cargarLotes();
 }
 async function cargarLotes() {
-  estado.lotes = await api('GET', '/api/lotes');
+  estado.lotes = await api('GET', 'api/lotes');
   if (!estado.lotes.some(l => l.id === estado.loteId)) { const ab = estado.lotes.find(l => l.estado !== 'cerrado') || estado.lotes[0]; estado.loteId = ab ? ab.id : null; if (estado.loteId) localStorage.setItem('sebi_lote', estado.loteId); }
 }
 const loteActual = () => estado.lotes.find(l => l.id === estado.loteId) || null;
@@ -113,6 +113,17 @@ async function render() {
   const app = $('#app');
   const partes = location.hash.replace(/^#\/?/, '').split('/');
   const vista = partes[0] || 'inicio';
+  if (!estado.usuario && vista === 'ficha') {
+    // La ficha puede abrirse desde el QR sin sesión (si la configuración lo permite)
+    const yo = await fetch('api/yo').catch(() => null);
+    if (yo && yo.ok) await cargarBase();
+    else {
+      pintarBarra(); app.innerHTML = '';
+      try { app.appendChild(await vistaFicha(partes.slice(1))); }
+      catch (e) { if (e.status === 401) { estado.volverA = location.hash; app.appendChild(h('div', { class: 'alerta azul' }, 'Inicia sesión para ver la ficha técnica de este bien.')); app.appendChild(vistaLogin()); } else app.appendChild(h('div', { class: 'alerta grande rojo' }, e.message)); }
+      return;
+    }
+  }
   if (!estado.usuario && vista !== 'login') {
     try { await cargarBase(); } catch (e) { pintarBarra(); app.innerHTML = ''; app.appendChild(vistaLogin()); return; }
   }
@@ -121,7 +132,7 @@ async function render() {
   app.innerHTML = '';
   app.appendChild(h('p', { class: 'suave' }, 'Cargando…'));
   try {
-    const vistas = { inicio: vistaInicio, captura: vistaCaptura, lote: vistaLote, analisis: vistaAnalisis, avaluo: vistaAvaluo, documentos: vistaDocumentos, catalogo: vistaCatalogo, bloqueos: vistaBloqueos, usuarios: vistaUsuarios, config: vistaConfig, bitacora: vistaBitacora };
+    const vistas = { inicio: vistaInicio, captura: vistaCaptura, lote: vistaLote, analisis: vistaAnalisis, avaluo: vistaAvaluo, documentos: vistaDocumentos, catalogo: vistaCatalogo, bloqueos: vistaBloqueos, ficha: vistaFicha, usuarios: vistaUsuarios, config: vistaConfig, bitacora: vistaBitacora };
     const fn = vistas[vista] || vistaInicio;
     const el = await fn(partes.slice(1));
     app.innerHTML = '';
@@ -135,7 +146,7 @@ function vistaLogin() {
   const f = h('form', { class: 'tarjeta login col', onsubmit: async e => {
     e.preventDefault();
     const btn = $('button', f); btn.disabled = true;
-    try { const r = await api('POST', '/api/login', { usuario: $('[name=usuario]', f).value, password: $('[name=password]', f).value }); estado.usuario = r.usuario; await cargarBase(); irA('#/inicio'); }
+    try { const r = await api('POST', 'api/login', { usuario: $('[name=usuario]', f).value, password: $('[name=password]', f).value }); estado.usuario = r.usuario; await cargarBase(); const v = estado.volverA; estado.volverA = null; irA(v && !/^#\/login/.test(v) ? v : '#/inicio'); }
     catch (err) { toast(err.message, 'error'); btn.disabled = false; }
   } },
     h('div', { class: 'logo-grande' }, 'SEBI'),
@@ -151,7 +162,7 @@ function cambiarPassword() {
     e.preventDefault();
     const n = $('[name=nueva]', f).value, c = $('[name=confirma]', f).value;
     if (n !== c) return toast('Las contraseñas no coinciden', 'error');
-    try { await api('PUT', '/api/yo/password', { actual: $('[name=actual]', f).value, nueva: n }); estado.usuario.cambiarPassword = false; m.cerrar(); toast('Contraseña actualizada', 'ok'); }
+    try { await api('PUT', 'api/yo/password', { actual: $('[name=actual]', f).value, nueva: n }); estado.usuario.cambiarPassword = false; m.cerrar(); toast('Contraseña actualizada', 'ok'); }
     catch (err) { toast(err.message, 'error'); }
   } },
     h('label', { class: 'campo' }, h('span', null, 'Contraseña actual'), h('input', { type: 'password', name: 'actual', required: true, autocomplete: 'current-password' })),
@@ -165,7 +176,7 @@ function cambiarPassword() {
 // ============================================================ inicio
 async function vistaInicio() {
   await cargarLotes();
-  const cat = await api('GET', '/api/catalogo/estado');
+  const cat = await api('GET', 'api/catalogo/estado');
   const cont = h('div');
   if (!cat.bienes) cont.appendChild(h('div', { class: 'alerta amarillo' }, 'Aún no se ha importado el catálogo de bienes. ', h('a', { href: '#/catalogo' }, 'Importar el Excel del sistema de Bienes Muebles'), '.'));
   cont.appendChild(h('div', { class: 'tarjeta' }, h('h2', null, 'Catálogo del sistema de Bienes Muebles'),
@@ -205,7 +216,7 @@ function nuevoLote() {
   const n = estado.lotes.filter(l => l.anio === anio).length + 1;
   const f = h('form', { class: 'col', onsubmit: async e => {
     e.preventDefault();
-    try { const l = await api('POST', '/api/lotes', { nombre: $('[name=nombre]', f).value, numero: Number($('[name=numero]', f).value), anio: Number($('[name=anio]', f).value), numeroOficio: $('[name=oficio]', f).value }); m.cerrar(); estado.loteId = l.id; localStorage.setItem('sebi_lote', l.id); await cargarLotes(); toast('Lote creado', 'ok'); irA('#/captura'); }
+    try { const l = await api('POST', 'api/lotes', { nombre: $('[name=nombre]', f).value, numero: Number($('[name=numero]', f).value), anio: Number($('[name=anio]', f).value), numeroOficio: $('[name=oficio]', f).value }); m.cerrar(); estado.loteId = l.id; localStorage.setItem('sebi_lote', l.id); await cargarLotes(); toast('Lote creado', 'ok'); irA('#/captura'); }
     catch (err) { toast(err.message, 'error'); }
   } },
     h('div', { class: 'grid2' },
@@ -291,6 +302,13 @@ async function capturarFrame(cont) {
 }
 /** Escáner de código de barras / QR. Devuelve Promise<string|null>; deja en ultimaFotoEscaneo la imagen del momento de la lectura. */
 function escanear(opciones = {}) {
+  return escanearCrudo(opciones).then(async t => {
+    const m = t && String(t).match(/#\/ficha\/([A-Za-z0-9_-]+)/);
+    if (!m) return t;
+    try { const d = await obtenerFicha(m[1]); return d.item.inv || d.item.bni || t; } catch (e) { return t; }
+  });
+}
+function escanearCrudo(opciones = {}) {
   ultimaFotoEscaneo = null;
   return new Promise(resolve => {
     if (!window.Html5Qrcode || !navigator.mediaDevices || !window.isSecureContext) {
@@ -328,7 +346,7 @@ let fotosPendientes = [];
 async function vistaCaptura() {
   const lote = loteActual();
   if (!lote) return h('div', { class: 'tarjeta' }, h('p', null, 'Primero crea un lote en ', h('a', { href: '#/inicio' }, 'Inicio'), '.'));
-  if (!estado.catalogo || !estado.catalogo.bienes) { const c = await api('GET', '/api/catalogo/estado'); estado.catalogo = c; }
+  if (!estado.catalogo || !estado.catalogo.bienes) { const c = await api('GET', 'api/catalogo/estado'); estado.catalogo = c; }
   fotosPendientes = [];
   const cont = h('div');
   if (lote.estado === 'cerrado') cont.appendChild(h('div', { class: 'alerta amarillo' }, 'Este lote está cerrado; no se pueden capturar más bienes.'));
@@ -379,7 +397,7 @@ async function vistaCaptura() {
       input.value = inv;
       detalle.innerHTML = ''; detalle.appendChild(h('p', { class: 'suave' }, 'Consultando…'));
       let r;
-      try { r = await api('GET', `/api/lotes/${lote.id}/consulta?inv=${encodeURIComponent(inv)}`); }
+      try { r = await api('GET', `api/lotes/${lote.id}/consulta?inv=${encodeURIComponent(inv)}`); }
       catch (e) { detalle.innerHTML = ''; detalle.appendChild(h('div', { class: 'alerta grande rojo' }, e.message)); return; }
       detalle.innerHTML = '';
       const duras = r.alertas.filter(a => a.bloquea);
@@ -490,7 +508,7 @@ async function vistaCaptura() {
     const rejilla = h('div', { class: 'piezas' });
     const totalEl = h('div', { class: 'kpi' });
     async function ajustar(nombre, clas, cuerpo) {
-      try { const r = await api('POST', `/api/lotes/${lote.id}/piezas`, { nombre, clas, ...cuerpo }); datos = r.piezas; sonido('ok'); if (navigator.vibrate) navigator.vibrate(30); pintarRejilla(); }
+      try { const r = await api('POST', `api/lotes/${lote.id}/piezas`, { nombre, clas, ...cuerpo }); datos = r.piezas; sonido('ok'); if (navigator.vibrate) navigator.vibrate(30); pintarRejilla(); }
       catch (e) { toast(e.message, 'error'); }
     }
     function tarjeta(nombre, clas, icono) {
@@ -522,7 +540,7 @@ async function vistaCaptura() {
       totalEl, rejilla,
       h('div', { class: 'detalle-bien' }, h('h3', null, 'Otra pieza'), h('div', { class: 'fila' }, h('div', { class: 'crece' }, otroNombre), otroCant,
         h('button', { class: 'btn', disabled: cerrado, onclick: () => { const n = nombreN(otroNombre.value); if (!n) return toast('Escribe el nombre de la pieza', 'error'); const c = parseInt(otroCant.value, 10) || 1; ajustar(n, adivinarClase(n), { delta: c }); otroNombre.value = ''; otroCant.value = 1; } }, '+ Agregar'))));
-    api('GET', `/api/lotes/${lote.id}/piezas`).then(r => { datos = r.piezas; pintarRejilla(); }).catch(e => toast(e.message, 'error'));
+    api('GET', `api/lotes/${lote.id}/piezas`).then(r => { datos = r.piezas; pintarRejilla(); }).catch(e => toast(e.message, 'error'));
     pintarRejilla();
     return el;
   }
@@ -542,27 +560,27 @@ async function vistaCaptura() {
       const codigo = extraerCodigo(input.value); if (!codigo) return;
       input.value = ''; resultado.innerHTML = '';
       try {
-        const r = await api('POST', `/api/lotes/${lote.id}/verificar`, { codigo });
+        const r = await api('POST', `api/lotes/${lote.id}/verificar`, { codigo });
         if (!r.encontrado) { resultado.appendChild(h('div', { class: 'alerta rojo' }, h('b', null, codigo), ': ', r.mensaje)); if (navigator.vibrate) navigator.vibrate([100, 60, 100]); }
         else {
           const it = r.item;
           resultado.appendChild(h('div', { class: 'alerta verde' }, h('b', null, it.inv || it.bni), ` ✓ ${it.nombre} ${it.marca || ''} ${it.modelo || ''}`, r.yaEstaba ? h('span', { class: 'chip amarillo', style: { marginLeft: '.5rem' } }, `ya verificado por ${it.verificadoPor}`) : null,
-            h('button', { class: 'btn chico gris', style: { marginLeft: '.6rem' }, onclick: async () => { await api('POST', `/api/lotes/${lote.id}/verificar`, { codigo, quitar: true }); resultado.innerHTML = ''; toast('Desmarcado'); } }, 'Desmarcar')));
+            h('button', { class: 'btn chico gris', style: { marginLeft: '.6rem' }, onclick: async () => { await api('POST', `api/lotes/${lote.id}/verificar`, { codigo, quitar: true }); resultado.innerHTML = ''; toast('Desmarcado'); } }, 'Desmarcar')));
           verificados.unshift(it); lista.innerHTML = ''; verificados.slice(0, 20).forEach(v => lista.appendChild(h('div', { class: 'item' }, h('b', null, v.inv || v.bni), h('span', { class: 'crece' }, v.nombre), h('span', { class: 'chip verde' }, '✓'))));
           refrescarContador(r);
         }
         if (localStorage.getItem('sebi_continuo') === '1') { const t = await escanear({ titulo: 'Verificar bien' }); if (t) { input.value = extraerCodigo(t); verificar(); } }
       } catch (e) { resultado.appendChild(h('div', { class: 'alerta rojo' }, e.message)); }
     }
-    api('GET', `/api/lotes/${lote.id}`).then(d => { const t = d.items.filter(i => !i.excluido && i.tipoItem !== 'NR'); refrescarContador({ verificados: t.filter(i => i.verificado).length, total: t.length }); });
+    api('GET', `api/lotes/${lote.id}`).then(d => { const t = d.items.filter(i => !i.excluido && i.tipoItem !== 'NR'); refrescarContador({ verificados: t.filter(i => i.verificado).length, total: t.length }); });
     setTimeout(() => { if (!/Android|iPhone|iPad/i.test(navigator.userAgent)) input.focus(); }, 50);
     return el;
   }
   async function guardarItem(datos) {
     if (datos.tipoItem !== 'INV' && !datos.clas) datos.clas = adivinarClase(datos.nombre);
-    const it = await api('POST', `/api/lotes/${lote.id}/items`, datos);
+    const it = await api('POST', `api/lotes/${lote.id}/items`, datos);
     localStorage.setItem('sebi_ubicacion', datos.ubicacion || '');
-    for (const f of fotosPendientes) { try { const r = await api('POST', `/api/items/${it.id}/fotos`, f.blob); it.fotos = r.fotos; } catch (e) { toast('Foto no subida: ' + e.message, 'error'); } }
+    for (const f of fotosPendientes) { try { const r = await api('POST', `api/items/${it.id}/fotos`, f.blob); it.fotos = r.fotos; } catch (e) { toast('Foto no subida: ' + e.message, 'error'); } }
     fotosPendientes = [];
     estado.recientes.unshift(it);
     const l = loteActual(); if (l) { l.resumen.total++; if (it.tipoItem === 'INV') l.resumen.inv++; else if (it.tipoItem === 'BNI') l.resumen.bni++; else l.resumen.nr += Number(it.cantidad || 1); }
@@ -612,7 +630,7 @@ function editarItem(it, alGuardar) {
   const datos = { ...it };
   fotosPendientes = [];
   const fotosEl = h('div', { class: 'miniaturas' });
-  const pintarFotos = () => { fotosEl.innerHTML = ''; (datos.fotos || []).forEach(f => fotosEl.appendChild(h('div', { class: 'foto' }, h('img', { src: 'fotos/' + f, onclick: () => window.open('fotos/' + f, '_blank') }), h('button', { onclick: async () => { if (!await confirmar('¿Eliminar esta foto?')) return; const r = await api('DELETE', `/api/items/${it.id}/fotos/${f}`); datos.fotos = r.fotos; it.fotos = r.fotos; pintarFotos(); } }, '×')))); };
+  const pintarFotos = () => { fotosEl.innerHTML = ''; (datos.fotos || []).forEach(f => fotosEl.appendChild(h('div', { class: 'foto' }, h('img', { src: 'fotos/' + f, onclick: () => window.open('fotos/' + f, '_blank') }), h('button', { onclick: async () => { if (!await confirmar('¿Eliminar esta foto?')) return; const r = await api('DELETE', `api/items/${it.id}/fotos/${f}`); datos.fotos = r.fotos; it.fotos = r.fotos; pintarFotos(); } }, '×')))); };
   pintarFotos();
   const encabezado = it.tipoItem === 'INV' ? h('div', { class: 'detalle-bien' }, h('b', { class: 'mono', style: { fontSize: '1.2rem' } }, it.inv), it.catalogo ? h('dl', null,
     h('dt', null, 'Sistema'), h('dd', null, `${it.catalogo.nombre || ''} ${it.catalogo.marca || ''} ${it.catalogo.modelo || ''} · serie ${it.catalogo.serie || '—'}`),
@@ -627,13 +645,13 @@ function editarItem(it, alGuardar) {
     h('div', { class: 'acciones', style: { justifyContent: 'space-between' } },
       h('div', { class: 'fila' },
         h('button', { class: 'btn gris', onclick: async () => { datos.excluido = !datos.excluido; await guardar(); } }, datos.excluido ? '↩ Reincorporar al lote' : '⛔ Excluir del lote'),
-        h('button', { class: 'btn peligro', onclick: async () => { if (!await confirmar('¿Eliminar definitivamente este bien del lote?')) return; try { await api('DELETE', `/api/items/${it.id}`); m.cerrar(); toast('Eliminado', 'ok'); alGuardar(null); } catch (e) { toast(e.message, 'error'); } } }, 'Eliminar')),
+        h('button', { class: 'btn peligro', onclick: async () => { if (!await confirmar('¿Eliminar definitivamente este bien del lote?')) return; try { await api('DELETE', `api/items/${it.id}`); m.cerrar(); toast('Eliminado', 'ok'); alGuardar(null); } catch (e) { toast(e.message, 'error'); } } }, 'Eliminar')),
       h('div', { class: 'fila' }, h('button', { class: 'btn gris', onclick: () => m.cerrar() }, 'Cerrar'), h('button', { class: 'btn', onclick: guardar }, '💾 Guardar cambios'))));
   const m = modal(cont, { titulo: 'Editar bien', ancho: true });
   async function guardar() {
     try {
-      const r = await api('PUT', `/api/items/${it.id}`, datos);
-      for (const f of fotosPendientes) { const rf = await api('POST', `/api/items/${it.id}/fotos`, f.blob); r.fotos = rf.fotos; }
+      const r = await api('PUT', `api/items/${it.id}`, datos);
+      for (const f of fotosPendientes) { const rf = await api('POST', `api/items/${it.id}/fotos`, f.blob); r.fotos = rf.fotos; }
       fotosPendientes = [];
       Object.assign(it, r);
       m.cerrar(); toast('Guardado', 'ok'); alGuardar(r);
@@ -645,7 +663,7 @@ function editarItem(it, alGuardar) {
 async function vistaLote() {
   const lote = loteActual();
   if (!lote) return h('div', { class: 'tarjeta' }, h('p', null, 'No hay lote seleccionado.'));
-  const r = await api('GET', `/api/lotes/${lote.id}`);
+  const r = await api('GET', `api/lotes/${lote.id}`);
   let items = r.items;
   const filtro = { q: '', tipo: '', clas: '', alerta: '', usuario: '', orden: 'fechaCaptura', dir: -1, excluidos: false };
   const cont = h('div');
@@ -662,7 +680,7 @@ async function vistaLote() {
     h('label', { class: 'peq inline' }, h('input', { type: 'checkbox', onchange: e => { filtro.excluidos = e.target.checked; pintar(); } }), 'Mostrar excluidos'),
   );
   const acciones = h('div', { class: 'fila' },
-    h('button', { class: 'btn sec chico', onclick: () => descargar(`/api/lotes/${lote.id}/excel`) }, '⬇ Excel'),
+    h('button', { class: 'btn sec chico', onclick: () => descargar(`api/lotes/${lote.id}/excel`) }, '⬇ Excel'),
     h('button', { class: 'btn sec chico', onclick: () => imprimirEtiquetas(lote) }, '🏷 Etiquetas'),
     h('button', { class: 'btn sec chico', onclick: () => imprimirConteo(lote) }, '🖨 Hoja de conteo'),
     h('button', { class: 'btn gris chico', onclick: () => accionMasiva('excluir') }, 'Excluir seleccionados'),
@@ -710,7 +728,7 @@ async function vistaLote() {
         h('td', null, nombreClase(i.clas)), h('td', null, i.estado), h('td', null, i.registro || ''),
         h('td', null, i.alertas.map(a => a.codigo === 'OTRO_RESGUARDO' ? h('span', { class: 'chip naranja', title: a.texto, style: { marginRight: '2px' } }, '⚠ RESGUARDO: ' + a.resguardante) : h('span', { class: 'chip ' + a.nivel, title: a.texto, style: { marginRight: '2px' } }, a.codigo.replace(/_/g, ' '))), i.forzado ? h('span', { class: 'chip rojo', title: 'Capturado forzando alertas' }, 'FORZADO') : null),
         h('td', null, (i.fotos || []).length || ''), h('td', { title: i.verificado ? `Verificado por ${i.verificadoPor} el ${fmtFecha(i.fechaVerificacion)}` : '' }, i.verificado ? h('span', { class: 'chip verde' }, '✓') : ''), h('td', null, i.ubicacion || ''), h('td', null, i.capturadoPor), h('td', { class: 'mini' }, fmtFecha(i.fechaCaptura)),
-        h('td', null, h('button', { class: 'btn-icono', onclick: () => editarItem(i, async r2 => { const r3 = await api('GET', `/api/lotes/${lote.id}`); items = r3.items; pintar(); }) }, '✏️')),
+        h('td', { style: { whiteSpace: 'nowrap' } }, h('a', { class: 'btn-icono', href: '#/ficha/' + i.id, title: 'Ficha técnica', style: { textDecoration: 'none' } }, '📄'), h('button', { class: 'btn-icono', onclick: () => editarItem(i, async r2 => { const r3 = await api('GET', `api/lotes/${lote.id}`); items = r3.items; pintar(); }) }, '✏️')),
       ))));
     tabla.appendChild(h('p', { class: 'peq suave' }, `${lista.length} bienes mostrados`));
     tabla.appendChild(t);
@@ -718,13 +736,13 @@ async function vistaLote() {
   async function accionMasiva(tipo) {
     const ids = [...seleccion];
     if (!ids.length) return toast('Selecciona bienes con las casillas de la tabla');
-    if (tipo === 'excluir') { if (!await confirmar(`¿Excluir ${ids.length} bienes del lote? (se pueden reincorporar después)`)) return; for (const id of ids) await api('PUT', `/api/items/${id}`, { excluido: true }); }
+    if (tipo === 'excluir') { if (!await confirmar(`¿Excluir ${ids.length} bienes del lote? (se pueden reincorporar después)`)) return; for (const id of ids) await api('PUT', `api/items/${id}`, { excluido: true }); }
     if (tipo === 'clase') {
       const sel = h('select', null, clases().map(c => h('option', { value: c.clave }, c.nombre)));
-      const m = modal(h('div', { class: 'col' }, h('p', null, `Nueva clasificación para ${ids.length} bienes:`), sel, h('div', { class: 'acciones' }, h('button', { class: 'btn gris', onclick: () => m.cerrar() }, 'Cancelar'), h('button', { class: 'btn', onclick: async () => { for (const id of ids) await api('PUT', `/api/items/${id}`, { clas: sel.value }); m.cerrar(); const r3 = await api('GET', `/api/lotes/${lote.id}`); items = r3.items; seleccion.clear(); pintar(); } }, 'Aplicar'))), { titulo: 'Cambiar clasificación' });
+      const m = modal(h('div', { class: 'col' }, h('p', null, `Nueva clasificación para ${ids.length} bienes:`), sel, h('div', { class: 'acciones' }, h('button', { class: 'btn gris', onclick: () => m.cerrar() }, 'Cancelar'), h('button', { class: 'btn', onclick: async () => { for (const id of ids) await api('PUT', `api/items/${id}`, { clas: sel.value }); m.cerrar(); const r3 = await api('GET', `api/lotes/${lote.id}`); items = r3.items; seleccion.clear(); pintar(); } }, 'Aplicar'))), { titulo: 'Cambiar clasificación' });
       return;
     }
-    const r3 = await api('GET', `/api/lotes/${lote.id}`); items = r3.items; seleccion.clear(); pintar();
+    const r3 = await api('GET', `api/lotes/${lote.id}`); items = r3.items; seleccion.clear(); pintar();
   }
   pintar();
   return cont;
@@ -734,13 +752,13 @@ async function vistaLote() {
 async function vistaAnalisis() {
   const lote = loteActual();
   if (!lote) return h('div', { class: 'tarjeta' }, h('p', null, 'No hay lote seleccionado.'));
-  const a = await api('GET', `/api/lotes/${lote.id}/analisis`);
+  const a = await api('GET', `api/lotes/${lote.id}/analisis`);
   const cont = h('div');
   const recargar = () => irA('#/analisis');
   const filaItem = i => h('div', { class: 'bien-card' }, h('div', { class: 'enc' }, h('b', null, i.inv || i.bni || `${i.cantidad} × ${i.nombre}`), h('span', { class: 'mini suave' }, `${i.capturadoPor} · ${fmtFecha(i.fechaCaptura)}`)),
     h('div', { class: 'peq' }, `${i.nombre || ''} ${i.marca || ''} ${i.modelo || ''} · serie ${i.serie || '—'} · ${nombreClase(i.clas)}`),
     h('div', null, (i.alertas || []).map(x => h('div', { class: 'alerta ' + x.nivel }, x.texto))),
-    h('div', { class: 'fila' }, h('button', { class: 'btn chico sec', onclick: () => editarItem(i, recargar) }, 'Editar'), h('button', { class: 'btn chico gris', onclick: async () => { await api('PUT', `/api/items/${i.id}`, { excluido: true }); toast('Excluido'); recargar(); } }, 'Excluir')));
+    h('div', { class: 'fila' }, h('button', { class: 'btn chico sec', onclick: () => editarItem(i, recargar) }, 'Editar'), h('button', { class: 'btn chico gris', onclick: async () => { await api('PUT', `api/items/${i.id}`, { excluido: true }); toast('Excluido'); recargar(); } }, 'Excluir')));
   cont.appendChild(h('div', { class: 'tarjeta' }, h('h2', null, `Análisis de ${lote.nombre}`),
     h('div', { class: 'kpi' },
       h('div', null, h('b', null, a.resumen.total), h('small', null, 'bienes activos')),
@@ -766,7 +784,7 @@ async function vistaAnalisis() {
 async function vistaAvaluo() {
   const lote = loteActual();
   if (!lote) return h('div', { class: 'tarjeta' }, h('p', null, 'No hay lote seleccionado.'));
-  const av = await api('GET', `/api/lotes/${lote.id}/avaluo`);
+  const av = await api('GET', `api/lotes/${lote.id}/avaluo`);
   const valores = { ...(lote.valores || {}) };
   const cont = h('div');
   const totalEl = h('b');
@@ -778,7 +796,7 @@ async function vistaAvaluo() {
   });
   function recalcular() { const t = av.porClase.reduce((s, e) => s + e.total, 0); totalEl.textContent = fmtDinero(t); letraEl.textContent = ''; }
   cont.appendChild(h('div', { class: 'tarjeta' }, h('h2', null, `Avalúo de ${lote.nombre}`,
-    h('div', { class: 'fila' }, h('button', { class: 'btn gris chico', onclick: () => { for (const e of av.porClase) { const c = clases().find(x => x.clave === e.clas); if (c) { delete valores[e.clas]; } } irA('#/avaluo'); } }, 'Restablecer valores de configuración'), h('button', { class: 'btn', onclick: async () => { try { await api('PUT', `/api/lotes/${lote.id}`, { valores }); toast('Valores guardados', 'ok'); await cargarLotes(); irA('#/avaluo'); } catch (e) { toast(e.message, 'error'); } } }, '💾 Guardar valores'))),
+    h('div', { class: 'fila' }, h('button', { class: 'btn gris chico', onclick: () => { for (const e of av.porClase) { const c = clases().find(x => x.clave === e.clas); if (c) { delete valores[e.clas]; } } irA('#/avaluo'); } }, 'Restablecer valores de configuración'), h('button', { class: 'btn', onclick: async () => { try { await api('PUT', `api/lotes/${lote.id}`, { valores }); toast('Valores guardados', 'ok'); await cargarLotes(); irA('#/avaluo'); } catch (e) { toast(e.message, 'error'); } } }, '💾 Guardar valores'))),
     h('p', { class: 'peq suave' }, 'El valor unitario por clasificación se precarga desde Configuración (valores del avalúo anterior). Aquí puedes ajustarlos solo para este lote.'),
     h('div', { class: 'tabla-wrap' }, h('table', { class: 'tabla' }, h('thead', null, h('tr', null, h('th', null, 'Núm.'), h('th', null, 'Tipo de bien'), h('th', null, 'Numeral'), h('th', null, 'Cantidad'), h('th', null, 'Valor unitario'), h('th', null, 'Costo total'))),
       h('tbody', null, filas, h('tr', null, h('td', { colspan: 3 }, h('b', null, 'TOTAL')), h('td', { class: 'num' }, h('b', null, av.totales.total)), h('td'), h('td', { class: 'num' }, totalEl))))),
@@ -808,14 +826,14 @@ async function vistaDocumentos() {
   lote.oficio = lote.oficio || {}; lote.acta = lote.acta || {}; lote.avaluo = lote.avaluo || {}; lote.firmante = lote.firmante || {}; lote.perito = lote.perito || {};
   lote.acta.asistentes = lote.acta.asistentes || []; lote.acta.auditores = lote.acta.auditores || []; lote.oficio.ccp = lote.oficio.ccp || [];
   const cont = h('div');
-  const guardar = async () => { try { await api('PUT', `/api/lotes/${lote.id}`, { nombre: lote.nombre, numero: lote.numero, anio: lote.anio, estado: lote.estado, oficio: lote.oficio, firmante: lote.firmante, perito: lote.perito, acta: lote.acta, avaluo: lote.avaluo }); await cargarLotes(); toast('Datos del lote guardados', 'ok'); } catch (e) { toast(e.message, 'error'); } };
+  const guardar = async () => { try { await api('PUT', `api/lotes/${lote.id}`, { nombre: lote.nombre, numero: lote.numero, anio: lote.anio, estado: lote.estado, oficio: lote.oficio, firmante: lote.firmante, perito: lote.perito, acta: lote.acta, avaluo: lote.avaluo }); await cargarLotes(); toast('Datos del lote guardados', 'ok'); } catch (e) { toast(e.message, 'error'); } };
   const docs = h('div', { class: 'tarjeta' }, h('h2', null, 'Generar documentos'),
     h('p', { class: 'peq suave' }, 'Los documentos se generan con los bienes activos del lote y los datos de abajo. Guarda los datos antes de generar.'),
     h('div', { class: 'fila' },
-      h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`/api/lotes/${lote.id}/documento/oficio`); } }, '📄 Oficio (Word)'),
-      h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`/api/lotes/${lote.id}/documento/acta`); } }, '📄 Acta administrativa (Word)'),
-      h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`/api/lotes/${lote.id}/documento/avaluo`); } }, '📄 Avalúo (Word)'),
-      h('button', { class: 'btn sec', onclick: () => descargar(`/api/lotes/${lote.id}/excel`) }, '📊 Relación (Excel)'),
+      h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`api/lotes/${lote.id}/documento/oficio`); } }, '📄 Oficio (Word)'),
+      h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`api/lotes/${lote.id}/documento/acta`); } }, '📄 Acta administrativa (Word)'),
+      h('button', { class: 'btn', onclick: async () => { await guardar(); descargar(`api/lotes/${lote.id}/documento/avaluo`); } }, '📄 Avalúo (Word)'),
+      h('button', { class: 'btn sec', onclick: () => descargar(`api/lotes/${lote.id}/excel`) }, '📊 Relación (Excel)'),
       h('button', { class: 'btn sec', onclick: () => imprimirEtiquetas(lote) }, '🏷 Etiquetas Avery 5163'),
       h('button', { class: 'btn sec', onclick: () => imprimirConteo(lote) }, '🖨 Hoja de conteo'),
     ));
@@ -891,7 +909,7 @@ function asignarEtiquetas(itemsLote) {
   return { unidades, porId };
 }
 async function imprimirEtiquetas(lote, seleccion) {
-  const r = await api('GET', `/api/lotes/${lote.id}`);
+  const r = await api('GET', `api/lotes/${lote.id}`);
   const { unidades } = asignarEtiquetas(r.items);
   const idsSel = seleccion ? new Set(seleccion.map(i => i.id)) : null;
   const base = idsSel ? unidades.filter(u => u.ids ? u.ids.some(id => idsSel.has(id)) : idsSel.has(u.id)) : unidades;
@@ -917,7 +935,7 @@ async function imprimirEtiquetas(lote, seleccion) {
   const m = modal(form, { titulo: 'Etiquetas Avery 5163 por clasificación' });
   function etiquetaHTML(u) {
     const codigo = u.inv || u.bni || 'SIN INVENTARIO';
-    const qr = qrSvg(JSON.stringify({ l: lote.nombre, e: u.etq.codigo, i: u.inv || u.bni || null, t: u.nombre }), 110);
+    const qr = qrSvg(urlFicha(u.ids ? u.ids[0] : u.id), 110);
     return `<div class="etq"><div class="txt"><div class="tit">${esc(cfg.titulo || 'ENAJENACIÓN DE BIENES INFORMÁTICOS')}</div>
       <div class="clase"><span class="num">${esc(u.etq.codigo)}</span><span class="cn">${esc(nombreClase(u.etq.clas))}</span></div>
       <div class="inv">${esc(codigo)}</div><div class="tipo">${esc(u.nombre || '')}${u.tipoItem === 'NR' ? ` × ${u.cantidad}` : ''}</div>
@@ -969,7 +987,7 @@ async function imprimirEtiquetas(lote, seleccion) {
   }
 }
 async function imprimirConteo(lote) {
-  const r = await api('GET', `/api/lotes/${lote.id}/relacion`);
+  const r = await api('GET', `api/lotes/${lote.id}/relacion`);
   const fila = (n, a, b, c, d, e) => `<tr><td>${n}</td><td class="m">${esc(a)}</td><td>${esc(b)}</td><td>${esc(c)}</td><td class="m">${esc(d)}</td><td>${esc(e)}</td><td class="ck">☐</td><td></td></tr>`;
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Hoja de conteo ${esc(lote.nombre)}</title><style>
     @page { size: letter; margin: .6in .5in; } body { font-family: Arial, sans-serif; font-size: 9pt; color: #000; }
@@ -1001,7 +1019,7 @@ async function imprimirConteo(lote) {
 
 // ============================================================ catálogo
 async function vistaCatalogo() {
-  const est = await api('GET', '/api/catalogo/estado');
+  const est = await api('GET', 'api/catalogo/estado');
   const cont = h('div');
   const tarjetaCatalogo = (tipo, titulo, e, ayuda) => {
     const progreso = h('div', { class: 'progreso oculto' }, h('div'));
@@ -1011,7 +1029,7 @@ async function vistaCatalogo() {
       if (!await confirmar(`Se reemplazará el catálogo de ${titulo.toLowerCase()} (${e.bienes.toLocaleString()} bienes) con el contenido de "${f.name}". Los lotes capturados no se modifican. ¿Continuar?`)) { ev.target.value = ''; return; }
       progreso.classList.remove('oculto'); $('div', progreso).style.width = '30%'; msg.textContent = 'Subiendo y procesando… (puede tardar un minuto)';
       try {
-        const r = await api('POST', `/api/catalogo/importar?tipo=${tipo}`, f, { nombre: f.name });
+        const r = await api('POST', `api/catalogo/importar?tipo=${tipo}`, f, { nombre: f.name });
         $('div', progreso).style.width = '100%';
         toast(`Catálogo importado: ${r.bienes.toLocaleString()} bienes`, 'ok');
         const notas = [];
@@ -1030,7 +1048,7 @@ async function vistaCatalogo() {
         h('div', null, h('b', null, e.fecha ? new Date(e.fecha).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : '—'), h('small', null, e.archivo || 'sin importar'))),
       Object.keys(e.condicionesBodega || {}).length ? h('div', { class: 'mt peq' }, h('b', null, 'Condición en bodega: '), Object.entries(e.condicionesBodega).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('span', { class: 'chip gris', style: { margin: '2px' } }, `${k}: ${v.toLocaleString()}`))) : null,
       esAdmin() ? h('div', { class: 'mt col' }, h('p', { class: 'peq' }, ayuda), inputArchivo, progreso, msg) : h('p', { class: 'peq suave mt' }, 'Solo un administrador puede importar el catálogo.'),
-      h('div', { class: 'fila mt' }, h('button', { class: 'btn sec chico', onclick: () => descargar(`/api/catalogo/excel?tipo=${tipo}&bodega=1&candidatos=1`) }, '⬇ Excel: candidatos en bodega'), h('button', { class: 'btn sec chico', onclick: () => descargar(`/api/catalogo/excel?tipo=${tipo}&bodega=1`) }, '⬇ Excel: todo lo de bodega')));
+      h('div', { class: 'fila mt' }, h('button', { class: 'btn sec chico', onclick: () => descargar(`api/catalogo/excel?tipo=${tipo}&bodega=1&candidatos=1`) }, '⬇ Excel: candidatos en bodega'), h('button', { class: 'btn sec chico', onclick: () => descargar(`api/catalogo/excel?tipo=${tipo}&bodega=1`) }, '⬇ Excel: todo lo de bodega')));
   };
   cont.appendChild(tarjetaCatalogo('inv', 'Bienes inventariables (A#####)', est, 'Importa el reporte de bienes del sistema de Bienes Muebles (Excel). Se detectan las columnas por su encabezado (numero_inventario, nombre_bien, marca, modelo, numero_serie, condicion_bien_id, Servidor público, Adscripción…).'));
   cont.appendChild(tarjetaCatalogo('bni', 'Bienes de bajo costo (BNI)', est.bni || { bienes: 0, enBodega: 0, candidatos: 0 }, 'Importa el reporte de bienes de bajo costo (reporte-bienes-bajo-costo). Al escanear una etiqueta BNI se consultan aquí su condición y resguardante, con las mismas alertas y bloqueos que los inventariables. Los números mal capturados en el sistema (BN1…, BIN…, bni…) se corrigen a BNI….'));
@@ -1040,7 +1058,7 @@ async function vistaCatalogo() {
   const soloBodega = h('input', { type: 'checkbox', onchange: () => buscar(buscador.value) });
   async function buscar(q) {
     if (!q && !soloBodega.checked) { resultados.innerHTML = ''; return; }
-    const lista = await api('GET', `/api/catalogo/buscar?q=${encodeURIComponent(q)}&bodega=${soloBodega.checked ? 1 : 0}&limite=200`);
+    const lista = await api('GET', `api/catalogo/buscar?q=${encodeURIComponent(q)}&bodega=${soloBodega.checked ? 1 : 0}&limite=200`);
     resultados.innerHTML = '';
     resultados.appendChild(h('p', { class: 'peq suave' }, `${lista.length} resultados${lista.length >= 200 ? ' (mostrando los primeros 200)' : ''}`));
     resultados.appendChild(h('table', { class: 'tabla' }, h('thead', null, h('tr', null, ['Inventario', 'Bien', 'Marca', 'Modelo', 'Serie', 'Condición', 'Registro', 'Resguardante', 'Adscripción', 'Valor', 'Fecha reg.', 'Clasif.'].map(t => h('th', null, t)))),
@@ -1050,9 +1068,66 @@ async function vistaCatalogo() {
   return cont;
 }
 
+// ============================================================ ficha técnica (destino del QR de las etiquetas)
+function urlFicha(itemId) {
+  const inst = (estado.config && estado.config.institucion) || {};
+  let base = (inst.urlBase || (location.origin + location.pathname)).replace(/#.*$/, '').replace(/index\.html$/, '');
+  if (!base.endsWith('/')) base += '/';
+  return `${base}#/ficha/${itemId}`;
+}
+async function obtenerFicha(id) {
+  const r = await fetch(`api/ficha/${encodeURIComponent(id)}`);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.error || `Error ${r.status}`); e.status = r.status; throw e; }
+  return d;
+}
+async function vistaFicha(partes) {
+  const id = partes[0];
+  const d = await obtenerFicha(id);
+  const it = d.item, cat = d.catalogo || {};
+  const fila = (k, v, clase) => v == null || v === '' ? null : h('div', { class: 'ficha-fila' }, h('dt', null, k), h('dd', { class: clase || '' }, v));
+  const tipoTxt = { INV: 'Bien inventariable', BNI: 'Bien de bajo costo (BNI)', NR: 'Pieza sin inventario' }[it.tipoItem] || it.tipoItem;
+  const cont = h('div', { class: 'ficha' });
+  cont.appendChild(h('div', { class: 'tarjeta ficha-enc' },
+    h('div', { class: 'peq suave' }, 'FICHA TÉCNICA · ENAJENACIÓN DE BIENES INFORMÁTICOS'),
+    it.etq ? h('div', { class: 'ficha-etq' }, it.etq) : null,
+    h('div', { class: 'ficha-inv' }, it.inv || it.bni || (it.tipoItem === 'NR' ? `${it.cantidadGrupo || it.cantidad} × ${it.nombre}` : '—')),
+    h('div', { class: 'ficha-nombre' }, it.nombre || ''),
+    h('div', { class: 'fila', style: { justifyContent: 'center' } },
+      h('span', { class: 'chip ' + (it.tipoItem === 'INV' ? 'azul' : it.tipoItem === 'BNI' ? 'amarillo' : 'gris') }, tipoTxt),
+      it.excluido ? h('span', { class: 'chip rojo' }, 'Excluido del lote') : null,
+      it.verificado ? h('span', { class: 'chip verde' }, '✓ Verificado') : h('span', { class: 'chip gris' }, 'Sin verificar'),
+      it.lote ? h('span', { class: 'chip gris' }, it.lote.nombre) : null)));
+  if (!d.publica && (it.alertas || []).length) cont.appendChild(h('div', null, it.alertas.map(a => a.codigo === 'OTRO_RESGUARDO' ? avisoResguardo(a) : h('div', { class: 'alerta grande ' + a.nivel }, a.texto))));
+  cont.appendChild(h('div', { class: 'tarjeta' }, h('h3', null, 'Datos del bien'), h('dl', { class: 'ficha-dl' },
+    fila('Clasificación', it.clasNombre), fila('Tipo / nombre', it.nombre), fila('Descripción', it.descripcion && it.descripcion !== it.nombre ? it.descripcion : ''),
+    fila('Marca', it.marca), fila('Modelo', it.modelo), fila('Número de serie', it.serie, 'mono'),
+    it.tipoItem === 'NR' ? fila('Cantidad en el lote', it.cantidadGrupo) : null,
+    fila('Estado', it.estado), fila('Registro', it.registro), fila('Ubicación en bodega', it.ubicacion), fila('Observaciones', it.observaciones))));
+  if (!d.publica) {
+    cont.appendChild(h('div', { class: 'tarjeta' }, h('h3', null, 'Sistema de Bienes Muebles'), Object.keys(cat).length ? h('dl', { class: 'ficha-dl' },
+      fila('Condición', cat.cond), fila('Tipo de registro', cat.treg), fila('Resguardante', cat.resg), fila('Adscripción', cat.ads), fila('Fecha de registro', cat.freg),
+      fila('Fecha de asignación', cat.fasig), fila('Valor real', cat.valor != null && cat.valor !== '' ? fmtDinero(cat.valor) : ''), fila('Partida', cat.partidaDesc), fila('Características', cat.carac), fila('Observaciones del sistema', cat.obs))
+      : h('p', { class: 'peq suave' }, it.tipoItem === 'NR' ? 'Pieza sin número de inventario.' : 'No se encontró en el catálogo importado.')));
+    cont.appendChild(h('div', { class: 'tarjeta' }, h('h3', null, 'Registro en SEBI'), h('dl', { class: 'ficha-dl' },
+      fila('Capturó', `${it.capturadoNombre || it.capturadoPor || ''} · ${fmtFecha(it.fechaCaptura)}`),
+      it.modificadoPor ? fila('Última modificación', `${it.modificadoPor} · ${fmtFecha(it.fechaModificacion)}`) : null,
+      it.verificado ? fila('Verificó', `${it.verificadoPor} · ${fmtFecha(it.fechaVerificacion)}`) : null)));
+    if ((it.fotos || []).length) cont.appendChild(h('div', { class: 'tarjeta' }, h('h3', null, `Fotografías (${it.fotos.length})`), h('div', { class: 'ficha-fotos' }, it.fotos.map(f => h('a', { href: 'fotos/' + f, target: '_blank' }, h('img', { src: 'fotos/' + f, loading: 'lazy' }))))));
+    const lote = estado.lotes.find(l => l.id === (it.lote && it.lote.id));
+    cont.appendChild(h('div', { class: 'fila mb' },
+      it.tipoItem !== 'NR' && !it.verificado && !it.excluido ? h('button', { class: 'btn grande verde', onclick: async () => { try { await api('POST', `api/lotes/${it.loteId}/verificar`, { codigo: it.inv || it.bni }); toast('Marcado como verificado', 'ok'); render(); } catch (e) { toast(e.message, 'error'); } } }, '✓ Marcar como verificado') : null,
+      h('button', { class: 'btn sec', onclick: () => editarItem(it, () => render()) }, '✏️ Editar'),
+      lote ? h('button', { class: 'btn gris', onclick: () => { estado.loteId = lote.id; localStorage.setItem('sebi_lote', lote.id); irA('#/lote'); } }, 'Ver bienes del lote') : null));
+  } else {
+    cont.appendChild(h('p', { class: 'peq suave centro' }, 'Vista pública. ', h('a', { href: '#/login', onclick: () => { estado.volverA = location.hash; } }, 'Inicia sesión'), ' para ver fotos, resguardante y datos del sistema.'));
+  }
+  return cont;
+}
+
 // ============================================================ lista de bloqueo
 async function vistaBloqueos() {
-  const lista = await api('GET', '/api/bloqueos');
+  const lista = await api('GET', 'api/bloqueos');
   const cont = h('div');
   const sel = new Set();
   if (esAdmin()) {
@@ -1068,7 +1143,7 @@ async function vistaBloqueos() {
       h('label', { class: 'campo' }, h('span', null, 'Motivo (se muestra en la alerta)'), motivo),
       h('div', { class: 'fila' }, h('button', { class: 'btn', onclick: async () => {
         try {
-          const r = await api('POST', '/api/bloqueos', { codigos: txt.value, motivo: motivo.value });
+          const r = await api('POST', 'api/bloqueos', { codigos: txt.value, motivo: motivo.value });
           res.innerHTML = '';
           res.appendChild(h('div', { class: 'alerta grande verde' }, `Agregados: ${r.agregados} · Motivo actualizado: ${r.actualizados} · Ya estaban: ${r.repetidos}`));
           if (r.yaCapturados.length) res.appendChild(h('div', { class: 'alerta grande rojo' }, `Ya estaban capturados en algún lote (revísalos y exclúyelos): ${r.yaCapturados.join(', ')}`));
@@ -1092,8 +1167,8 @@ async function vistaBloqueos() {
         h('td', null, b.agregadoPor), h('td', { class: 'mini' }, fmtFecha(b.fecha)))))));
   };
   cont.appendChild(h('div', { class: 'tarjeta' }, h('h2', null, `Lista de bloqueo (${lista.length})`, h('div', { class: 'fila' },
-    h('button', { class: 'btn sec chico', onclick: () => descargar('/api/bloqueos/excel') }, '⬇ Excel'),
-    esAdmin() ? h('button', { class: 'btn peligro chico', onclick: async () => { if (!sel.size) return toast('Selecciona números con las casillas'); if (!await confirmar(`¿Quitar ${sel.size} números de la lista de bloqueo? Se podrán volver a registrar.`)) return; await api('POST', '/api/bloqueos/eliminar', { codigos: [...sel] }); toast('Quitados', 'ok'); irA('#/bloqueos'); } }, 'Quitar seleccionados') : null)),
+    h('button', { class: 'btn sec chico', onclick: () => descargar('api/bloqueos/excel') }, '⬇ Excel'),
+    esAdmin() ? h('button', { class: 'btn peligro chico', onclick: async () => { if (!sel.size) return toast('Selecciona números con las casillas'); if (!await confirmar(`¿Quitar ${sel.size} números de la lista de bloqueo? Se podrán volver a registrar.`)) return; await api('POST', 'api/bloqueos/eliminar', { codigos: [...sel] }); toast('Quitados', 'ok'); irA('#/bloqueos'); } }, 'Quitar seleccionados') : null)),
     h('input', { type: 'search', placeholder: 'Buscar número, motivo, bien…', style: { maxWidth: '340px' }, oninput: e => { q = e.target.value.toUpperCase(); pintar(); } }),
     h('div', { class: 'mt' }, tabla)));
   pintar();
@@ -1102,13 +1177,13 @@ async function vistaBloqueos() {
 
 // ============================================================ usuarios
 async function vistaUsuarios() {
-  const lista = await api('GET', '/api/usuarios');
+  const lista = await api('GET', 'api/usuarios');
   const cont = h('div');
   const formUsuario = (u) => {
     const d = u ? { ...u } : { usuario: '', nombre: '', rol: 'captura', password: '' };
     const f = h('form', { class: 'col', onsubmit: async e => {
       e.preventDefault();
-      try { if (u) await api('PUT', `/api/usuarios/${u.id}`, { nombre: d.nombre, rol: d.rol, activo: d.activo, password: d.password || undefined }); else await api('POST', '/api/usuarios', d); m.cerrar(); toast('Guardado', 'ok'); irA('#/usuarios'); }
+      try { if (u) await api('PUT', `api/usuarios/${u.id}`, { nombre: d.nombre, rol: d.rol, activo: d.activo, password: d.password || undefined }); else await api('POST', 'api/usuarios', d); m.cerrar(); toast('Guardado', 'ok'); irA('#/usuarios'); }
       catch (err) { toast(err.message, 'error'); }
     } },
       u ? h('p', null, 'Usuario: ', h('b', null, u.usuario)) : h('label', { class: 'campo' }, h('span', null, 'Usuario (para entrar)'), h('input', { type: 'text', required: true, autocapitalize: 'none', pattern: '[a-z0-9._\\-]{2,30}', oninput: e => d.usuario = e.target.value.toLowerCase() })),
@@ -1128,7 +1203,7 @@ async function vistaUsuarios() {
 
 // ============================================================ bitácora
 async function vistaBitacora() {
-  const lista = await api('GET', '/api/bitacora?limite=500');
+  const lista = await api('GET', 'api/bitacora?limite=500');
   return h('div', { class: 'tarjeta' }, h('h2', null, 'Bitácora (últimos 500 movimientos)'),
     h('div', { class: 'tabla-wrap' }, h('table', { class: 'tabla' }, h('thead', null, h('tr', null, ['Fecha', 'Usuario', 'Acción', 'Detalle'].map(t => h('th', null, t)))),
       h('tbody', null, lista.map(b => h('tr', null, h('td', { class: 'mini' }, fmtFecha(b.fecha)), h('td', null, b.usuario), h('td', null, h('span', { class: 'chip gris' }, b.accion)), h('td', null, b.detalle)))))));
@@ -1137,16 +1212,18 @@ async function vistaBitacora() {
 // ============================================================ configuración
 async function vistaConfig() {
   const cfg = JSON.parse(JSON.stringify(estado.config));
-  const textosDefault = await api('GET', '/api/config/textos-default');
+  const textosDefault = await api('GET', 'api/config/textos-default');
   cfg.textos = cfg.textos || {};
   const cont = h('div');
-  const guardar = async (claves) => { try { const n = {}; for (const k of claves) n[k] = cfg[k]; estado.config = await api('PUT', '/api/config', n); toast('Configuración guardada', 'ok'); } catch (e) { toast(e.message, 'error'); } };
+  const guardar = async (claves) => { try { const n = {}; for (const k of claves) n[k] = cfg[k]; estado.config = await api('PUT', 'api/config', n); toast('Configuración guardada', 'ok'); } catch (e) { toast(e.message, 'error'); } };
   // Institución
   cfg.institucion = cfg.institucion || {};
   cont.appendChild(h('details', { class: 'tarjeta', open: true }, h('summary', null, 'Institución y bodega'), h('div', { class: 'col mt' },
     h('div', { class: 'grid3' }, campoObj(cfg.institucion, 'nombre', 'Institución'), campoObj(cfg.institucion, 'area', 'Área'), campoObj(cfg.institucion, 'bodega', 'Nombre del resguardante "bodega" en el sistema (para las alertas)')),
+    h('div', { class: 'grid2' }, campoObj(cfg.institucion, 'urlBase', 'Dirección pública de SEBI para el QR (vacío = la dirección actual)', { placeholder: 'https://siasaf.gob.mx/sebi/' }),
+      h('label', { class: 'peq inline', style: { alignSelf: 'end' } }, h('input', { type: 'checkbox', checked: !!cfg.fichaPublica, onchange: e => cfg.fichaPublica = e.target.checked }), 'Permitir ver la ficha técnica sin iniciar sesión (sin fotos, resguardante ni datos del sistema)')),
     cfg.etiqueta = cfg.etiqueta || {}, h('div', { class: 'grid2' }, campoObj(cfg.etiqueta, 'titulo', 'Título de las etiquetas'), campoObj(cfg.etiqueta, 'subtitulo', 'Pie de las etiquetas')),
-    h('div', { class: 'fila' }, h('button', { class: 'btn', onclick: () => guardar(['institucion', 'etiqueta']) }, '💾 Guardar')))));
+    h('div', { class: 'fila' }, h('button', { class: 'btn', onclick: () => guardar(['institucion', 'etiqueta', 'fichaPublica']) }, '💾 Guardar')))));
   // Clasificaciones
   const tablaClas = h('div', { class: 'tabla-wrap' });
   const pintarClas = () => {
@@ -1193,7 +1270,7 @@ async function vistaConfig() {
     secciones, h('div', { class: 'fila mt' }, h('button', { class: 'btn', onclick: () => guardar(['textos']) }, '💾 Guardar textos'))));
   // Respaldo
   cont.appendChild(h('div', { class: 'tarjeta' }, h('h3', null, 'Respaldo'), h('p', { class: 'peq suave' }, 'Copia los archivos de datos (lotes, bienes, usuarios, catálogo, bitácora) a la carpeta data/respaldos del servidor. Las fotos están en data/fotos.'),
-    h('button', { class: 'btn sec', onclick: async () => { try { const r = await api('POST', '/api/respaldo'); toast('Respaldo creado en ' + r.carpeta, 'ok'); } catch (e) { toast(e.message, 'error'); } } }, '💾 Crear respaldo ahora')));
+    h('button', { class: 'btn sec', onclick: async () => { try { const r = await api('POST', 'api/respaldo'); toast('Respaldo creado en ' + r.carpeta, 'ok'); } catch (e) { toast(e.message, 'error'); } } }, '💾 Crear respaldo ahora')));
   return cont;
 }
 
